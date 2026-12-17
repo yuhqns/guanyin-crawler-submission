@@ -1,0 +1,13 @@
+MySQL 實際查詢筆數
+資料庫：guanyin_knowledge
+MySQL 連線：127.0.0.1:3306
+查詢時間：2026-12-17T19:28:44+08:00
+
+SELECT COUNT(*) FROM categories: 5 筆 — categories（分類）
+SELECT COUNT(*) FROM documents: 71 筆 — documents（文章與影片）
+SELECT COUNT(*) FROM doc_categories: 158 筆 — doc_categories（文件分類關聯）
+SELECT COUNT(*) FROM images: 830 筆 — images（圖片）
+SELECT COUNT(*) FROM subtitles: 2390 筆 — subtitles（字幕與逐字稿）
+SELECT COUNT(*) FROM frames: 0 筆 — frames（影片代表畫面）
+
+各表數字由 import_data.py 連線匯入完成後直接執行 SELECT COUNT(*) 取得。
