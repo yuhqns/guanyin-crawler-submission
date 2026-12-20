@@ -27,7 +27,7 @@ python database/import_data.py
 
 XAMPP 常見預設連線是 host `127.0.0.1`、port `3306`、user `root`、密碼空白。如果你在 XAMPP 為 root 設了密碼，請將它填入 `MYSQL_PASSWORD`。程式預設讀取 `output/index.jsonl`、`output/videos/<文件ID>/*_subtitles.json` 及 `*_highlights.json`，匯入文件、分類關聯、圖片、平台字幕、Whisper 逐字稿、重點摘要，以及索引內實際存在的影片畫格。重跑會先清空這六張表再完整匯入，避免重複累加。資料庫和索引筆數不一致時，應以程式匯入完成後的 `SELECT COUNT(*)` 結果為準。
 
-時區明確的 ISO 時間先轉成 UTC，再存入 MySQL `DATETIME`；空字串、不合法日期和缺少的欄位以 `NULL` 表示。圖檔下載失敗的候選仍保留在 `images`，讓來源與下載狀態可供查詢；精確重複的圖片列會去重。多個主題拆成多筆 `doc_categories` 關聯。
+所有時間一律轉成台灣時間（UTC+8）再存入 MySQL `DATETIME`（爬蟲原始資料沒標時區的，視為 UTC 再加 8 小時）；分類分兩層：最上層「觀音區地方知識」，其餘主題的 `parent_id` 都指向它；`frames` 匯入 `output/videos/<文件ID>/highlights/` 裡的重點截圖，時間點取自檔名、說明取自 `*_highlights.json`；空字串、不合法日期和缺少的欄位以 `NULL` 表示。圖檔下載失敗的候選仍保留在 `images`，讓來源與下載狀態可供查詢；精確重複的圖片列會去重。多個主題拆成多筆 `doc_categories` 關聯。
 
 若本機已有 `mysql` CLI，也可查詢筆數：
 

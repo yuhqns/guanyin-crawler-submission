@@ -135,11 +135,11 @@ def main() -> None:
         ("time_point", "DECIMAL 秒數"),
         ("file_name", "畫格檔案"),
         ("description", "畫面描述"),
-        ("source_video", "本機來源影片"),
+        ("source_video", "YouTube 影片 ID"),
     ], GOLD, row_height=34, label_column=200, compact=True, title_size=23)
 
     draw.text(pt(1060, 1075), "連線標示一對多關係；資料表使用 InnoDB 外鍵。", font=font(18), fill=MUTED)
-    draw.text(pt(1060, 1110), "目前沒有已擷取畫格，因此 frames 資料表為空。", font=font(17), fill=MUTED)
+    draw.text(pt(1060, 1110), "frames 來自影片重點截圖；categories 以 parent_id 分上下兩層。", font=font(17), fill=MUTED)
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     image.save(OUT, format="PNG", optimize=True, dpi=(240, 240))

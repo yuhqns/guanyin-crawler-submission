@@ -16,7 +16,7 @@ import json
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -32,6 +32,13 @@ except ImportError as exc:  # pragma: no cover - environment dependent
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_INDEX = ROOT / "output" / "index.jsonl"
 DEFAULT_VIDEO_ROOT = ROOT / "output" / "videos"
+
+# All DATETIME values are stored as Taiwan local time (UTC+8).
+TAIWAN_TZ = timezone(timedelta(hours=8))
+# Top-level category; every topic from index.jsonl becomes its child.
+ROOT_CATEGORY = "觀音區地方知識"
+# Highlight screenshots: output/videos/<doc_id>/highlights/hl_<no>_<HH>-<MM>-<SS>.jpg
+HIGHLIGHT_IMAGE_RE = re.compile(r"hl_(\d+)_(\d{2})-(\d{2})-(\d{2})\.(?:jpg|jpeg|png|webp)$", re.IGNORECASE)
 
 DOCUMENT_COLUMNS = (
     "doc_id", "parent_doc_id", "doc_type", "title", "source_url", "source_name",
@@ -53,10 +60,11 @@ def parse_datetime(value: Any, *, date_only: bool = False) -> datetime | None:
     except ValueError:
         # Unknown / malformed dates are kept as SQL NULL rather than aborting import.
         return None
-    if parsed.tzinfo is not None:
-        # MySQL DATETIME has no timezone field; store aware source times as UTC.
-        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
-    # Naive timestamps from this crawler already denote UTC by project convention.
+    if parsed.tzinfo is None:
+        # Naive timestamps from this crawler denote UTC by project convention.
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    # MySQL DATETIME has no timezone field; store every time as Taiwan time (UTC+8).
+    parsed = parsed.astimezone(TAIWAN_TZ).replace(tzinfo=None)
     if date_only:
         return parsed.replace(hour=0, minute=0, second=0, microsecond=0)
     return parsed
@@ -189,8 +197,19 @@ def import_all(connection: Any, rows: list[dict[str, Any]], video_root: Path) ->
             for topic in (row.get("topic") if isinstance(row.get("topic"), list) else [row.get("topic")])
             if topic is not None and str(topic).strip()
         })
+        # Two-level hierarchy: one root category with every topic under it,
+        # so categories.parent_id can be used for a Self Join.
+        cursor.execute(
+            "INSERT INTO categories (category_name, parent_id) VALUES (%s, NULL)", (ROOT_CATEGORY,)
+        )
+        root_category_id = cursor.lastrowid
         for name in category_names:
-            cursor.execute("INSERT INTO categories (category_name, parent_id) VALUES (%s, NULL)", (name,))
+            if name == ROOT_CATEGORY:
+                continue
+            cursor.execute(
+                "INSERT INTO categories (category_name, parent_id) VALUES (%s, %s)",
+                (name, root_category_id),
+            )
         cursor.execute("SELECT category_id, category_name FROM categories")
         category_ids = {name: category_id for category_id, name in cursor.fetchall()}
 
@@ -321,6 +340,34 @@ def import_all(connection: Any, rows: list[dict[str, Any]], video_root: Path) ->
                     str(frame.get("source_video") or "").strip() or None,
                 )
                 frame_values.add(value)
+
+        # Highlight screenshots (output/videos/<doc_id>/highlights/hl_NN_HH-MM-SS.jpg)
+        # are the representative frames; highlight NN in *_highlights.json describes frame NN.
+        for row in rows:
+            doc_id = str(row["id"]).strip()
+            if row.get("type") != "video":
+                continue
+            video_id = str(row.get("video_id") or "").strip() or None
+            highlight_dir = video_root / doc_id / "highlights"
+            if not highlight_dir.is_dir():
+                continue
+            notes = highlight_by_video.get(video_id or "", [])
+            for path in sorted(highlight_dir.iterdir()):
+                match = HIGHLIGHT_IMAGE_RE.fullmatch(path.name)
+                if not match:
+                    continue
+                number, hours, minutes, seconds = (int(part) for part in match.groups())
+                note = notes[number - 1] if 0 < number <= len(notes) else {}
+                title = str(note.get("title") or "").strip()
+                summary = str(note.get("summary") or "").strip()
+                description = f"{title}：{summary}" if title and summary else title or summary or None
+                frame_values.add((
+                    doc_id,
+                    Decimal(hours * 3600 + minutes * 60 + seconds),
+                    path.relative_to(video_root.parent).as_posix(),
+                    description,
+                    video_id,
+                ))
         if frame_values:
             cursor.executemany(
                 """INSERT INTO frames (doc_id, time_point, file_name, description, source_video)
