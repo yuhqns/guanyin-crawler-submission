@@ -37,6 +37,25 @@ DEFAULT_VIDEO_ROOT = ROOT / "output" / "videos"
 TAIWAN_TZ = timezone(timedelta(hours=8))
 # Top-level category; every topic from index.jsonl becomes its child.
 ROOT_CATEGORY = "觀音區地方知識"
+# Group decision: rename the catch-all topic so it is not confused with the root.
+TOPIC_RENAMES = {"地方知識": "公共機關與綜合資訊"}
+# Group decision: per-document topic corrections (doc_id -> topics).
+DOC_TOPIC_OVERRIDES = {"page016": ["自然景觀與生態"]}  # 大堀溪（溪流）
+
+
+def doc_topics(row: dict[str, Any]) -> list[str]:
+    """Topics of one index.jsonl row after the group's renames and corrections."""
+    doc_id = str(row.get("id") or "").strip()
+    raw = DOC_TOPIC_OVERRIDES.get(doc_id)
+    if raw is None:
+        raw = row.get("topic") if isinstance(row.get("topic"), list) else [row.get("topic")]
+    names = []
+    for topic in raw:
+        name = str(topic or "").strip()
+        if name:
+            names.append(TOPIC_RENAMES.get(name, name))
+    return names
+
 # Highlight screenshots: output/videos/<doc_id>/highlights/hl_<no>_<HH>-<MM>-<SS>.jpg
 HIGHLIGHT_IMAGE_RE = re.compile(r"hl_(\d+)_(\d{2})-(\d{2})-(\d{2})\.(?:jpg|jpeg|png|webp)$", re.IGNORECASE)
 
@@ -189,14 +208,14 @@ def import_all(connection: Any, rows: list[dict[str, Any]], video_root: Path) ->
         cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
         for table in ("frames", "subtitles", "images", "doc_categories", "documents", "categories"):
             cursor.execute(f"DELETE FROM `{table}`")
+        # Restart numbering at 1 so reruns give the same IDs (category_id, image_id, ...).
+        # Note: ALTER TABLE commits implicitly, so a failed import leaves these tables empty
+        # instead of rolling back to the old data; just rerun the import.
+        for table in ("frames", "subtitles", "images", "categories"):
+            cursor.execute(f"ALTER TABLE `{table}` AUTO_INCREMENT = 1")
         cursor.execute("SET FOREIGN_KEY_CHECKS = 1")
 
-        category_names = sorted({
-            str(topic).strip()
-            for row in rows
-            for topic in (row.get("topic") if isinstance(row.get("topic"), list) else [row.get("topic")])
-            if topic is not None and str(topic).strip()
-        })
+        category_names = sorted({name for row in rows for name in doc_topics(row)})
         # Two-level hierarchy: one root category with every topic under it,
         # so categories.parent_id can be used for a Self Join.
         cursor.execute(
@@ -232,10 +251,8 @@ def import_all(connection: Any, rows: list[dict[str, Any]], video_root: Path) ->
 
         category_links: set[tuple[str, int]] = set()
         for row in rows:
-            topics = row.get("topic") if isinstance(row.get("topic"), list) else [row.get("topic")]
-            for topic in topics:
-                name = str(topic or "").strip()
-                if name and name in category_ids:
+            for name in doc_topics(row):
+                if name in category_ids:
                     category_links.add((str(row["id"]).strip(), category_ids[name]))
         if category_links:
             cursor.executemany(
